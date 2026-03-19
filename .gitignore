@@ -1,4 +1,7 @@
 **/__pycache__
+cooccurrence
 wandb
 *.pth
 retrieve/data_files
+reason/results
+reason/logs
