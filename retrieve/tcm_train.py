@@ -86,8 +86,20 @@ def train_epoch(device, train_loader, model, optimizer):
             num_non_text_entities, relation_embs, topic_entity_one_hot
         )
 
+        # ⭐ 2025-03-19: 支持GT中药加权标签
+        # 标签值: 0.0 (负样本), 1.0 (基础bridge), 2.0 (头实体是GT), 3.0 (尾实体是GT)
+        # 需要归一化到[0,1]范围用于BCE loss
         target_triple_probs = target_triple_probs.to(device).unsqueeze(-1)
-        loss = F.binary_cross_entropy_with_logits(pred_triple_logits, target_triple_probs)
+        target_normalized = target_triple_probs.clamp(0, 1)  # 0-1 -> 0-1, 2-3 -> 1
+
+        # 计算pos_weight处理正负样本不均衡
+        pos_weight = (target_normalized == 0).sum() / (target_normalized > 0).sum().clamp(min=1)
+
+        loss = F.binary_cross_entropy_with_logits(
+            pred_triple_logits,
+            target_normalized,
+            pos_weight=pos_weight
+        )
 
         optimizer.zero_grad()
         loss.backward()
@@ -103,7 +115,17 @@ def main(args):
     config_file = f'./configs/retriever/{args.dataset}.yaml'
     config = load_yaml(config_file)
 
-    device = torch.device('cuda:0')
+    # ⭐ 2025-03-19: 自动检测并使用最佳设备（支持M1 Mac MPS）
+    if torch.cuda.is_available():
+        device = torch.device('cuda:0')
+        print(f"✓ 使用CUDA GPU加速")
+    elif torch.backends.mps.is_available() and torch.backends.mps.is_built():
+        device = torch.device('mps')
+        print(f"✓ 使用Apple Metal (MPS) GPU加速")
+    else:
+        device = torch.device('cpu')
+        print(f"⚠️  使用CPU训练（速度较慢）")
+
     torch.set_num_threads(config['env']['num_threads'])
     set_seed(config['env']['seed'])
 
@@ -119,8 +141,9 @@ def main(args):
     # )
 
     # -------- 使用 TCM 数据集 ------------
-    train_set = TCMRetrieverDataset("./data_files/tcm_embedding/train_with_ids.pth")
-    val_set = TCMRetrieverDataset("./data_files/tcm_embedding/val_with_ids.pth")
+    # ⭐ 2025-03-19: 使用result_p@5_0.4592目录下的with_ids文件
+    train_set = TCMRetrieverDataset("./data_files/tcm_embedding/result_p@5_0.4592/train_with_ids.pth")
+    val_set = TCMRetrieverDataset("./data_files/tcm_embedding/result_p@5_0.4592/val_with_ids.pth")
 
     train_loader = DataLoader(train_set, batch_size=1, shuffle=True, collate_fn=collate_fn_tcm)
     val_loader = DataLoader(val_set, batch_size=1, collate_fn=collate_fn_tcm)

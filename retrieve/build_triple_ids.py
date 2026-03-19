@@ -24,9 +24,9 @@ import random
 BASE_DIR = "./data_files/"
 
 EMB_FILES = {
-    "train": os.path.join(BASE_DIR, "tcm_embedding/train.pth"),
-    "val":   os.path.join(BASE_DIR, "tcm_embedding/val.pth"),
-    "test":  os.path.join(BASE_DIR, "tcm_embedding/test.pth"),
+    "train": os.path.join(BASE_DIR, "tcm_embedding/result_p@5_0.4592/train.pth"),
+    "val":   os.path.join(BASE_DIR, "tcm_embedding/result_p@5_0.4592/val.pth"),
+    "test":  os.path.join(BASE_DIR, "tcm_embedding/result_p@5_0.4592/test.pth"),
 }
 ENTITY_FILE  = os.path.join(BASE_DIR, "entity_identifiers.txt")
 REL_FILE     = os.path.join(BASE_DIR, "relation_list.txt")
@@ -233,6 +233,8 @@ def build_ids(emb_file):
         good_nodes = set(q_ids) | set(a_ids_in_sub) | set(bridge_nodes)
 
         # -------- target_triple_probs（长度 = BFS子图三元组数 N）--------
+        # ⭐ 2025-03-19: 增强标签 - GT中药加权
+        # 包含GT中药的三元组获得更高权重，提升模型对GT中药的召回
         N = len(h_ids)
         target = torch.zeros(N, dtype=torch.float32)
 
@@ -243,7 +245,16 @@ def build_ids(emb_file):
         # 3) 去掉自环 h == t
         for i, (h, t) in enumerate(zip(h_ids, t_ids)):
             if h != t and h in good_nodes and t in good_nodes.union(a_ids_in_sub):
-                target[i] = 1.0
+                # ⭐ 基础权重：bridge path三元组
+                weight = 1.0
+
+                # ⭐ 提升：包含GT中药的三元组获得更高权重
+                if t in a_ids_in_sub:  # 尾实体是GT中药
+                    weight = 3.0  # 提升3倍
+                elif h in a_ids_in_sub:  # 头实体是GT中药
+                    weight = 2.0  # 提升2倍
+
+                target[i] = weight
 
         val["target_triple_probs"] = target
 
